@@ -93,7 +93,7 @@ def lint(n: int) -> tuple[str, str]:
 
 def new_flaky(n: int) -> tuple[str, str]:
     write(
-        "tests/unit/orders/test_order_id_cache.py",
+        f"tests/unit/orders/test_order_id_cache_{n}.py",
         textwrap.dedent(
             """\
             import random
