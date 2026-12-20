@@ -1,6 +1,7 @@
 """Orders service: prices a cart and pays for it through the payments service."""
 
 import os
+import json
 from enum import StrEnum
 from typing import Annotated
 from uuid import uuid4
