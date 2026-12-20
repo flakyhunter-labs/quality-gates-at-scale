@@ -1,13 +1,15 @@
-# Tier 1: the fast gate on every pull request. Budget: under 10 minutes.
-# Branch protection requires only one check, "PR gate", so jobs can be added or split without touching settings.
+# Tier 1 on every pull request (budget under 10 minutes), and tier 2 in the merge queue.
+# The ruleset requires only one check, "PR gate". It runs on both events, so the same check name
+# is green on the PR and on the merge-queue commit (the PR on top of the latest main and the PRs ahead of it).
 name: PR gate
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
+  merge_group:
 
 concurrency:
-  group: pr-gate-${{ github.event.pull_request.number }}
+  group: pr-gate-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true  # a new push makes the old run worthless; free the runner for the other 99 PRs
 
 permissions:
@@ -25,6 +27,7 @@ jobs:
       - run: ruff check . && ruff format --check .
 
   size:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -50,12 +53,16 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install pyyaml
-      - name: Pick tests affected by the change
+      - name: Pick tests affected by the change (the merge queue runs everything)
         id: pick
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          tests=$(git diff --name-only "$BASE"...HEAD | python scripts/select_tests.py)
+          if [ "${{ github.event_name }}" = "merge_group" ]; then
+            tests="tests"
+          else
+            tests=$(git diff --name-only "$BASE"...HEAD | python scripts/select_tests.py)
+          fi
           echo "tests=$tests" >> "$GITHUB_OUTPUT"
           echo "Selected: ${tests:-none (docs only)}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -70,11 +77,14 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e '.[dev]'
-      - name: Unit and contract tests (quarantined tests excluded)
+      - name: Tests (PR - affected unit and contract; merge queue - everything incl. integration)
+        env:
+          MARKERS: ${{ github.event_name == 'merge_group' && 'not quarantine' || 'not quarantine and not integration' }}
         run: >
-          pytest ${{ needs.select.outputs.tests }} -m "not quarantine and not integration"
+          pytest ${{ needs.select.outputs.tests }} -m "$MARKERS"
           --cov --cov-report=xml --junitxml=reports/junit.xml
       - name: Coverage of the changed lines
+        if: github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -87,6 +97,7 @@ jobs:
 
   quarantined:
     # Runs known flaky tests for information only. Never blocks the merge.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     continue-on-error: true

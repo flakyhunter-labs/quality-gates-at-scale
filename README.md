@@ -18,8 +18,9 @@ flowchart LR
     B --> C[Pull request]
     C -->|Tier 1, < 10 min| D[PR gate<br/>size budget, affected unit tests,<br/>contract tests, diff coverage]
     D --> E[Merge queue]
-    E -->|Tier 2-3, < 15 min| F[Main gate<br/>PR on latest main:<br/>full suite + integration]
+    E -->|Tier 2, < 15 min| F[PR gate again<br/>PR on latest main + PRs ahead:<br/>full suite + integration]
     F --> G[main]
+    G -->|Tier 3| I[Main gate<br/>post-merge run]
     G -->|Tier 4, nightly| H[Flaky detector<br/>suite x10, quarantine report]
 ```
 
@@ -27,7 +28,8 @@ flowchart LR
 |---|---|---|---|---|
 | 0 | pre-commit (`.pre-commit-config.yaml`) | style, obvious mistakes | seconds | the commit |
 | 1 | PR gate (`pr-gate.yml`) | logic bugs in the changed area, broken service contracts, untested new code, oversized PRs | < 10 min | the PR |
-| 2-3 | Main gate (`main-gate.yml`) on the merge queue and on `main` | two green PRs that break each other, cross-service bugs | < 15 min | the merge |
+| 2 | Merge queue (`pr-gate.yml` on `merge_group`) | two green PRs that break each other, cross-service bugs | < 15 min | the merge |
+| 3 | Main gate (`main-gate.yml`) after merge | anything that slipped through, keeps `main` history green | < 15 min | the release |
 | 4 | Nightly (`nightly.yml`) | flaky tests, slow drift | minutes to hours | nothing, it reports |
 
 ## What makes it work at 100 PRs a day
@@ -58,7 +60,7 @@ Two FastAPI services: `orders` prices a cart and pays through `payments`, which 
 services/orders, services/payments   the services
 contracts/                           consumer-driven contract between them
 tests/unit, tests/contract           tier 1 (PR gate)
-tests/integration                    tier 3 (main gate), services wired for real
+tests/integration                    tiers 2-3 (merge queue, main), services wired for real
 gates.yml, quarantine.yml            gate configuration
 scripts/                             test selection, PR size, flaky detector
 .github/workflows/                   the pipelines

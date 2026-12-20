@@ -1,10 +1,9 @@
-# Tier 2 and 3. Runs on the merge queue (the PR rebased on the latest main, together with the PRs ahead of it)
-# and again on main after merge. Two PRs that are green on their own can still break main together;
-# this is where that is caught, before the next 50 PRs build on top of a broken main.
+# Tier 3: after merge, on main itself. The merge queue (tier 2, in pr-gate.yml) already ran the full suite
+# on this exact combination; this run keeps main's own history green and is where slower checks would live
+# (deploy to staging, end-to-end smoke).
 name: Main gate
 
 on:
-  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
