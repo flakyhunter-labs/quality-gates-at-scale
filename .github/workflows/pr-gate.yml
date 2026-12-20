@@ -100,13 +100,18 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e '.[dev]'
-      - run: pytest -m quarantine
+      - name: Run quarantined tests, report failures as warnings
+        run: |
+          if pytest -m quarantine; then
+            echo "Quarantined tests passed this time. Stable over the nightly runs = candidate to leave quarantine." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::A quarantined (known flaky) test failed. It does not block this PR - see quarantine.yml."
+          fi
 
   gate:
     name: PR gate
