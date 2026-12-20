@@ -1,0 +1,33 @@
+# Tier 2 and 3. Runs on the merge queue (the PR rebased on the latest main, together with the PRs ahead of it)
+# and again on main after merge. Two PRs that are green on their own can still break main together;
+# this is where that is caught, before the next 50 PRs build on top of a broken main.
+name: Main gate
+
+on:
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: main-gate-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  full-suite:
+    name: Main gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e '.[dev]'
+      - name: Unit, contract and integration tests
+        run: pytest -m "not quarantine" --junitxml=reports/junit.xml --cov --cov-report=term
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: main-test-reports, path: reports/}

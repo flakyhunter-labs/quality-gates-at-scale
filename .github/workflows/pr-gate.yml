@@ -1,0 +1,113 @@
+# Tier 1: the fast gate on every pull request. Budget: under 10 minutes.
+# Branch protection requires only one check, "PR gate", so jobs can be added or split without touching settings.
+name: PR gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true  # a new push makes the old run worthless; free the runner for the other 99 PRs
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install ruff
+      - run: ruff check . && ruff format --check .
+
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pyyaml
+      - name: PR size budget
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ' ') }}
+        run: git diff --numstat "$BASE"...HEAD | python scripts/check_pr_size.py $LABELS
+
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    outputs:
+      tests: ${{ steps.pick.outputs.tests }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install pyyaml
+      - name: Pick tests affected by the change
+        id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          tests=$(git diff --name-only "$BASE"...HEAD | python scripts/select_tests.py)
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          echo "Selected: ${tests:-none (docs only)}" >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    needs: select
+    if: needs.select.outputs.tests != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e '.[dev]'
+      - name: Unit and contract tests (quarantined tests excluded)
+        run: >
+          pytest ${{ needs.select.outputs.tests }} -m "not quarantine and not integration"
+          --cov --cov-report=xml --junitxml=reports/junit.xml
+      - name: Coverage of the changed lines
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          min=$(python -c "import yaml;print(yaml.safe_load(open('gates.yml'))['min_diff_coverage'])")
+          diff-cover coverage.xml --compare-branch="$BASE" --fail-under="$min" --markdown-report reports/diff-cover.md
+          cat reports/diff-cover.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: pr-test-reports, path: reports/}
+
+  quarantined:
+    # Runs known flaky tests for information only. Never blocks the merge.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -e '.[dev]'
+      - run: pytest -m quarantine
+
+  gate:
+    name: PR gate
+    if: always()
+    needs: [lint, size, select, tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: All blocking checks passed (skipped tests job = docs-only change)
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then exit 1; fi
+          done

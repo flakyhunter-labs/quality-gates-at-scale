@@ -1,0 +1,38 @@
+{
+  "name": "orders -> payments: POST /charges",
+  "consumer": "orders",
+  "provider": "payments",
+  "request_schema": {
+    "type": "object",
+    "required": ["order_id", "amount_cents", "currency"],
+    "additionalProperties": false,
+    "properties": {
+      "order_id": {"type": "string", "minLength": 1},
+      "amount_cents": {"type": "integer", "minimum": 1},
+      "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+    }
+  },
+  "response_schema": {
+    "type": "object",
+    "required": ["charge_id", "order_id", "amount_cents", "currency", "status"],
+    "properties": {
+      "charge_id": {"type": "string"},
+      "order_id": {"type": "string"},
+      "amount_cents": {"type": "integer"},
+      "currency": {"type": "string"},
+      "status": {"enum": ["approved", "declined"]}
+    }
+  },
+  "interactions": [
+    {
+      "description": "small order is approved",
+      "request": {"order_id": "ord-1", "amount_cents": 2500, "currency": "AUD"},
+      "expected_status": "approved"
+    },
+    {
+      "description": "order above the risk limit is declined",
+      "request": {"order_id": "ord-2", "amount_cents": 250000, "currency": "AUD"},
+      "expected_status": "declined"
+    }
+  ]
+}

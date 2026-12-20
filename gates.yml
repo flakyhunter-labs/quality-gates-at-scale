@@ -1,0 +1,20 @@
+# Test impact map for the PR gate: changed path -> the smallest test set that covers it.
+# A change outside these paths (build config, CI, scripts, shared code) runs the whole fast suite.
+paths:
+  "services/orders/": [tests/unit/orders, tests/contract]
+  "services/payments/": [tests/unit/payments, tests/contract]
+  "contracts/": [tests/contract]
+  "tests/unit/orders/": [tests/unit/orders]
+  "tests/unit/payments/": [tests/unit/payments]
+  "tests/contract/": [tests/contract]
+  "tests/integration/": []
+  "docs/": []
+  "README.md": []
+fast_suite: [tests/unit, tests/contract]
+
+# Size budget: big PRs are where review and tests miss things.
+max_changed_lines: 400
+size_override_label: large-pr-approved
+
+# Minimum test coverage of the lines changed in the PR (diff-cover).
+min_diff_coverage: 80

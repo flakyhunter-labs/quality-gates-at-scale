@@ -1,0 +1,8 @@
+# Tier 0: seconds, on the developer's machine, before the PR exists.
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.6.9
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format

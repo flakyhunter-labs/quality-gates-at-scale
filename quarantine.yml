@@ -1,0 +1,8 @@
+# Known flaky tests. They still run (nightly, and in PRs as a non-blocking job),
+# but they cannot block the ~100 pull requests a day while someone fixes them.
+# Every entry needs an owner, a ticket and a date: quarantine is a queue, not a graveyard.
+- test: tests/unit/orders/test_flaky_example.py::test_order_reference_is_fast_enough
+  owner: "@flakyhunter"
+  ticket: "#1"
+  since: 2026-12-20
+  reason: depends on wall-clock time, fails on slow CI runners

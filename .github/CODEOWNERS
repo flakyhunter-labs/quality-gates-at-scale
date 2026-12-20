@@ -1,0 +1,7 @@
+# Review routing: at 100 PRs a day a PR must reach the right reviewer automatically.
+/services/orders/     @flakyhunter
+/services/payments/   @flakyhunter
+/contracts/           @flakyhunter
+/.github/             @flakyhunter
+/gates.yml            @flakyhunter
+/quarantine.yml       @flakyhunter
