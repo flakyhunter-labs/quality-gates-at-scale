@@ -1,5 +1,9 @@
 # Quality gates at scale
 
+[![PR gate](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/pr-gate.yml/badge.svg)](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/pr-gate.yml)
+[![Main gate](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/main-gate.yml/badge.svg?branch=main)](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/main-gate.yml)
+[![Nightly](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/nightly.yml/badge.svg)](https://github.com/flakyhunter-labs/quality-gates-at-scale/actions/workflows/nightly.yml)
+
 How to keep `main` releasable when a team merges **~100 pull requests a day**, much of the code written with AI assistants.
 
 At that volume a tester cannot look at every PR. The job changes: design a system of automated gates where
