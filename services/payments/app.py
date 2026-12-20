@@ -33,6 +33,14 @@ def decide(amount_cents: int) -> ChargeStatus:
     return ChargeStatus.APPROVED if amount_cents <= APPROVAL_LIMIT_CENTS else ChargeStatus.DECLINED
 
 
+def refund_fee_cents(amount_cents: int) -> int:
+    if amount_cents < 1_000:
+        return 0
+    if amount_cents < 50_000:
+        return 150
+    return amount_cents // 100
+
+
 app = FastAPI(title="payments")
 
 
