@@ -35,7 +35,7 @@ class OrderResponse(BaseModel):
     charge_id: str
 
 
-def order_total_cents(items: list[Item]) -> int:
+def cart_total_cents(items: list[Item]) -> int:
     return sum(item.qty * item.price_cents for item in items)
 
 
@@ -50,7 +50,7 @@ app = FastAPI(title="orders")
 @app.post("/orders", response_model=OrderResponse)
 def create_order(request: OrderRequest, payments: Annotated[PaymentsClient, Depends(get_payments)]) -> OrderResponse:
     order_id = str(uuid4())
-    total = order_total_cents(request.items)
+    total = cart_total_cents(request.items)
     charge = payments.charge(order_id, total, request.currency)
     status = OrderStatus.PAID if charge.status == "approved" else OrderStatus.PAYMENT_FAILED
     return OrderResponse(order_id=order_id, total_cents=total, status=status, charge_id=charge.charge_id)
