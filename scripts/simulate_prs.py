@@ -8,6 +8,7 @@ by the gate that owns its kind of failure. Run from a clean checkout of main:
 
 import argparse
 import random
+import re
 import subprocess
 import textwrap
 from collections.abc import Callable
@@ -107,28 +108,33 @@ def new_flaky(n: int) -> tuple[str, str]:
     return "Orders: test for the order id cache", "Adds a test that depends on uncontrolled state."
 
 
+def current_total_name() -> str:
+    match = re.search(r"def (\w+)\(items: list\[Item\]\)", (ROOT / "services/orders/app.py").read_text())
+    assert match, "total function not found"
+    return match.group(1)
+
+
 def rename_total(n: int) -> tuple[str, str]:
-    edit("services/orders/app.py", "def total_cents(", "def order_total_cents(")
-    edit("services/orders/app.py", "total = total_cents(request.items)", "total = order_total_cents(request.items)")
-    for old, new in [
-        ("import Item, total_cents", "import Item, order_total_cents"),
-        ("total_cents(items)", "order_total_cents(items)"),
-    ]:
-        file = ROOT / "tests/unit/orders/test_total.py"
-        file.write_text(file.read_text().replace(old, new))
-    return "Orders: rename total_cents to order_total_cents", "Refactor. Green on its own."
+    old = current_total_name()
+    new = "cart_total_cents" if old != "cart_total_cents" else "order_total_cents"
+    for file in [*ROOT.glob("services/**/*.py"), *ROOT.glob("tests/**/*.py")]:
+        text = file.read_text()
+        if re.search(rf"\b{old}\b", text):
+            file.write_text(re.sub(rf"\b{old}\b", new, text))
+    return f"Orders: rename {old} to {new}", "Refactor. Green on its own."
 
 
 def uses_old_total(n: int) -> tuple[str, str]:
+    name = current_total_name()
     write(
-        "tests/unit/orders/test_total_bulk.py",
+        f"tests/unit/orders/test_total_bulk_{n}.py",
         textwrap.dedent(
-            """\
-            from services.orders.app import Item, total_cents
+            f"""\
+            from services.orders.app import Item, {name}
 
 
             def test_bulk_order_total() -> None:
-                assert total_cents([Item(sku="a", qty=100, price_cents=5)]) == 500
+                assert {name}([Item(sku="a", qty=100, price_cents=5)]) == 500
             """
         ),
     )
