@@ -6,8 +6,9 @@ At that volume a tester cannot look at every PR. The job changes: design a syste
 each gate is fast, owns one class of failure, and never blocks the flow for a reason that is not a real defect.
 This repository is a small, working version of that system on GitHub Actions.
 
-The approach comes from my work at B2Broker (ITM), where snapshot and contract tests ran as a merge-request gate,
-a smoke suite on every build and a full regression before release, and flaky tests went down by more than 60%.
+The approach comes from my work at B2Broker (ITM), where the team merged 50-100 merge requests a day.
+Snapshot and contract tests ran as a merge-request gate, a smoke suite on every build and a full regression
+before release, and flaky tests went down by more than 60%.
 
 ## The gates
 
