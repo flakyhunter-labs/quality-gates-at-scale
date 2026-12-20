@@ -5,7 +5,6 @@ time from opening to the PR gate verdict, time spent in the merge queue. Then to
 """
 
 import json
-import statistics
 import subprocess
 from collections import defaultdict
 from datetime import datetime
@@ -20,10 +19,10 @@ query($owner: String!, $name: String!, $cursor: String) {
     pullRequests(first: 50, after: $cursor, labels: [%s]) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number title state createdAt mergedAt
+        number title state createdAt mergedAt headRefName
         labels(first: 5) { nodes { name } }
         commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes {
-          workflowRun { event workflow { name } }
+          workflowRun { event createdAt workflow { name } }
           checkRuns(first: 20) { nodes { name conclusion completedAt } }
         } } } } }
         timelineItems(first: 20, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
@@ -75,30 +74,36 @@ def fetch() -> list[dict]:
 
 def analyse(pr: dict) -> dict:
     scenario = next(lab["name"][4:] for lab in pr["labels"]["nodes"] if lab["name"].startswith("sim:"))
-    runs = [
-        run
+    # Opening a PR with a label starts two runs (opened, labeled); concurrency cancels the first one.
+    # The verdict is the latest pull_request run, not the superseded one.
+    suites = [
+        suite
         for suite in pr["commits"]["nodes"][0]["commit"]["checkSuites"]["nodes"]
         if suite["workflowRun"] and suite["workflowRun"]["event"] == "pull_request"
-        for run in suite["checkRuns"]["nodes"]
     ]
+    runs = max(suites, key=lambda s: s["workflowRun"]["createdAt"])["checkRuns"]["nodes"] if suites else []
     verdict = next((r for r in runs if r["name"] == "PR gate" and r["completedAt"]), None)
     failed = sorted({r["name"] for r in runs if r["conclusion"] == "FAILURE" and r["name"] != "PR gate"})
+    superseded = sum(1 for s in suites[:-1] if any(r["conclusion"] == "CANCELLED" for r in s["checkRuns"]["nodes"]))
     events = pr["timelineItems"]["nodes"]
     added = [e for e in events if e["__typename"] == "AddedToMergeQueueEvent"]
-    removed = [e for e in events if e["__typename"] == "RemovedFromMergeQueueEvent" and e["reason"]]
+    removed = [e for e in events if e["__typename"] == "RemovedFromMergeQueueEvent" and e["reason"].lower() != "merged"]
 
     if pr["mergedAt"]:
         outcome = "merged"
-    elif verdict and verdict["conclusion"] == "FAILURE":
-        outcome = "stopped: PR gate / " + (", ".join(failed) or "?")
     elif removed:
         outcome = f"stopped: merge queue ({removed[-1]['reason'].lower()})"
+    elif verdict and verdict["conclusion"] == "FAILURE":
+        outcome = "stopped: PR gate / " + (", ".join(failed) or "?")
     else:
         outcome = "open"
     return {
         "number": pr["number"],
         "scenario": scenario,
         "outcome": outcome,
+        "superseded": superseded,
+        "batch": pr["headRefName"].split("-")[0].removeprefix("sim/b"),
+        "ejected_then_merged": bool(pr["mergedAt"] and removed),
         "gate_minutes": (ts(verdict["completedAt"]) - ts(pr["createdAt"])).total_seconds() / 60 if verdict else None,
         "queue_minutes": (ts(pr["mergedAt"]) - ts(added[0]["createdAt"])).total_seconds() / 60
         if pr["mergedAt"] and added
@@ -111,6 +116,21 @@ def pct(values: list[float], q: float) -> str:
         return "-"
     values = sorted(values)
     return f"{values[min(len(values) - 1, round(q * (len(values) - 1)))]:.1f}"
+
+
+def batch_lines(rows: list[dict]) -> list[str]:
+    lines = []
+    for batch in sorted({r["batch"] for r in rows}):
+        b = [r for r in rows if r["batch"] == batch]
+        gate = [r["gate_minutes"] for r in b if r["gate_minutes"] is not None]
+        queue = [r["queue_minutes"] for r in b if r["queue_minutes"] is not None]
+        merged = sum(r["outcome"] == "merged" for r in b)
+        ejected = sum(r["ejected_then_merged"] for r in b)
+        lines.append(
+            f"| {batch} | {len(b)} | {merged} | {pct(gate, 0.5)} / {pct(gate, 0.95)} "
+            f"| {pct(queue, 0.5)} / {pct(queue, 0.95)} | {ejected} |"
+        )
+    return lines
 
 
 def render(rows: list[dict]) -> str:
@@ -129,7 +149,14 @@ def render(rows: list[dict]) -> str:
         "|---|---|---|---|",
         f"| PR opened -> PR gate verdict, min | {pct(gate, 0.5)} | {pct(gate, 0.95)} | {pct(gate, 1)} |",
         f"| Time in merge queue, min | {pct(queue, 0.5)} | {pct(queue, 0.95)} | {pct(queue, 1)} |",
-        f"| Median of all PR gate verdicts | {statistics.median(gate):.1f} min |  |  |" if gate else "",
+        "",
+        f"Superseded runs (cancelled by a newer run of the same PR): {sum(r['superseded'] for r in rows)}.",
+        "",
+        "## Per batch",
+        "",
+        "| Batch | PRs | Merged | PR gate p50 / p95, min | Queue p50 / p95, min | Good PRs ejected by another PR |",
+        "|---|---|---|---|---|---|",
+        *batch_lines(rows),
         "",
         "## Where each kind of change ended up",
         "",
