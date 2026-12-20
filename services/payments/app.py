@@ -26,7 +26,7 @@ class ChargeResponse(BaseModel):
     order_id: str
     amount_cents: int
     currency: str
-    status: ChargeStatus
+    state: ChargeStatus
 
 
 def decide(amount_cents: int) -> ChargeStatus:
@@ -43,5 +43,5 @@ def create_charge(request: ChargeRequest) -> ChargeResponse:
         order_id=request.order_id,
         amount_cents=request.amount_cents,
         currency=request.currency,
-        status=decide(request.amount_cents),
+        state=decide(request.amount_cents),
     )
