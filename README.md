@@ -53,9 +53,10 @@ flowchart LR
   test that both passed and failed, and fails if a flaky test is not in quarantine yet.
 - **New tests must be stable before they can hurt others.** The PR gate runs every added or changed test file
   20 times. The load simulation showed why: one flaky test that passed the PR gate by chance then failed
-  10 merge-queue runs and pushed 7 unrelated PRs out of the queue (see `docs/simulation-report.md`).
+  10 merge-queue runs and pushed 7 unrelated PRs out of the queue (see the load simulation below).
 - **One required check.** Branch protection requires only "PR gate" (an aggregator job), so gates can be added
-  or split without changing repository settings.
+  or split without changing repository settings. The aggregator fails when its run was cancelled: a skipped
+  required check counts as passed, and for about a minute the PR would look green before the newer run reports.
 - **No wasted runners.** A new push cancels the previous run of the same PR (`concurrency`).
 - **Gates are code too.** The gate scripts have their own tests (`tests/unit/test_gate_scripts.py`).
 
@@ -73,6 +74,32 @@ scripts/                             test selection, PR size, flaky detector
 .github/workflows/                   the pipelines
 ```
 
+## Load simulation: 100 pull requests
+
+`scripts/simulate_prs.py` opens a batch of real PRs against this repository and sends every green one to the
+merge queue. Most changes are ordinary (a new test case, a docs edit); some are bad on purpose: a contract break,
+code without tests, an oversized diff, a lint error, a new flaky test, and two PRs that are green alone but break
+each other. `scripts/gate_report.py` reads the result from the GitHub API into `docs/simulation-report.md`.
+
+| Batch | PRs | Merged | PR gate p50 / p95 | Merge queue p50 / p95 | Good PRs pushed out of the queue |
+|---|---|---|---|---|---|
+| 1 | 40 | 32 | 4.0 / 6.6 min | 3.6 / 27.8 min | 7 |
+| 2 | 60 | 51 | 1.1 / 1.4 min | 2.0 / 3.9 min | 0 |
+
+What the numbers say:
+
+- **Every bad PR was stopped before main, and at the cheapest gate that could see the problem.** Lint, size,
+  missing tests and contract breaks stopped at the PR gate within minutes. The pair of conflicting PRs passed
+  the PR gate (each one is fine alone) and was stopped by the merge queue, which tests a PR on top of the PRs
+  ahead of it. The Main gate passed on all 50 pushes to main.
+- **Batch 1 found a hole.** A new flaky test passed the PR gate by chance. In the merge queue it failed 10 runs
+  and pushed 7 good PRs out; the slowest of them waited 28 minutes to merge. The fix was a new gate, not a
+  re-run button: the PR gate now runs every new or changed test file 20 times. In batch 2 the same kind of PR
+  stopped at the PR gate, no good PR was pushed out, and p95 time in the queue went from 27.8 to 3.9 minutes.
+- **Runners are a gate too.** A free GitHub organization runs 20 jobs at once. In batch 1, PRs opened in a burst
+  waited for runners, so the PR gate took 4 minutes at p50. Test selection (a docs PR runs no tests) and
+  cancelling superseded runs keep that queue short; at real scale this is the budget to watch.
+
 ## Run locally
 
 ```bash
@@ -81,8 +108,3 @@ python3.12 -m venv .venv && .venv/bin/pip install -e '.[dev]'
 git diff --name-only main | .venv/bin/python scripts/select_tests.py
 .venv/bin/python scripts/flaky_report.py 10                # the nightly flaky detector
 ```
-
-## Next
-
-- Load simulation: open a batch of PRs (some breaking a contract, some flaky, some oversized) and publish
-  gate metrics: time to green p50/p95, where each bad PR was stopped, flaky rate.

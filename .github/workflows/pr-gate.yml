@@ -152,6 +152,10 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "Results: $RESULTS"
+          case " $RESULTS " in *" cancelled "*)
+            echo "::warning::This run was cancelled (superseded by a newer run of the same PR). Not a verdict."
+            exit 1;;
+          esac
           for r in $RESULTS; do
             if [ "$r" != "success" ] && [ "$r" != "skipped" ]; then exit 1; fi
           done
