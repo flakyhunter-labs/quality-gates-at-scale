@@ -11,6 +11,7 @@ import random
 import re
 import subprocess
 import textwrap
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -18,8 +19,15 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO = "flakyhunter-labs/quality-gates-at-scale"
 
 
-def sh(*args: str) -> str:
-    return subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+def sh(*args: str, retries: int = 1) -> str:
+    for attempt in range(1, retries + 1):
+        result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+        if result.returncode == 0:
+            return result.stdout.strip()
+        print(f"  {args[0]} {args[1]} failed (attempt {attempt}): {result.stderr.strip()[:200]}", flush=True)
+        if attempt < retries:
+            time.sleep(60 * attempt)  # GitHub secondary rate limit on content creation
+    raise SystemExit(f"giving up: {' '.join(args[:3])}")
 
 
 def edit(path: str, old: str, new: str) -> None:
@@ -178,6 +186,7 @@ def open_pr(n: int, scenario: str, batch: int) -> str:
         f"sim:{scenario}",
         "--body",
         f"{body}\n\nSimulation batch {batch}. Expected: {expected}.",
+        retries=3,
     )
     sh("git", "checkout", "-q", "main")
     return url
@@ -189,6 +198,7 @@ def main() -> None:
     parser.add_argument("--good", type=int, default=26)
     parser.add_argument("--docs", type=int, default=4)
     parser.add_argument("--start", type=int, default=1)
+    parser.add_argument("--skip", type=int, default=0, help="resume a batch: skip PRs already opened")
     args = parser.parse_args()
 
     plan = ["good"] * args.good + ["docs"] * args.docs
@@ -206,6 +216,8 @@ def main() -> None:
         )
     sh("git", "fetch", "-q", "origin", "main")
     for i, scenario in enumerate(plan, start=args.start):
+        if i < args.start + args.skip:
+            continue
         print(scenario.ljust(15), open_pr(i, scenario, args.batch), flush=True)
 
 
