@@ -20,6 +20,9 @@ jobs:
         with: {python-version: "3.12", cache: pip}
       - run: pip install -e '.[dev]'
       - name: Run the whole suite 10 times and compare outcomes
+        # shell: bash turns on pipefail, so the exit code of the detector survives the pipe into tee.
+        # Without it the job stayed green even when it found a flaky test outside quarantine.
+        shell: bash
         run: python scripts/flaky_report.py 10 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
