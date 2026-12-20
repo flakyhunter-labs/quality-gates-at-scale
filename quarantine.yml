@@ -6,3 +6,8 @@
   ticket: "#1"
   since: 2026-12-20
   reason: depends on wall-clock time, fails on slow CI runners
+- test: tests/unit/orders/test_order_id_cache.py::test_order_id_cache_is_warm
+  owner: "@flakyhunter"
+  ticket: "#44"
+  since: 2026-12-20
+  reason: passed the PR gate by chance, then failed 10 merge-queue runs (#21)

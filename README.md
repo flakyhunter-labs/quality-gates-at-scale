@@ -51,6 +51,9 @@ flowchart LR
   a date. They run in a non-blocking job and nightly, so one bad test cannot stop the whole team,
   and nobody learns to ignore red builds. `scripts/flaky_report.py` runs the suite 10 times a night, lists every
   test that both passed and failed, and fails if a flaky test is not in quarantine yet.
+- **New tests must be stable before they can hurt others.** The PR gate runs every added or changed test file
+  20 times. The load simulation showed why: one flaky test that passed the PR gate by chance then failed
+  10 merge-queue runs and pushed 7 unrelated PRs out of the queue (see `docs/simulation-report.md`).
 - **One required check.** Branch protection requires only "PR gate" (an aggregator job), so gates can be added
   or split without changing repository settings.
 - **No wasted runners.** A new push cancels the previous run of the same PR (`concurrency`).

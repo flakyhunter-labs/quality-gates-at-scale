@@ -95,6 +95,34 @@ jobs:
         if: always()
         with: {name: pr-test-reports, path: reports/}
 
+  new-tests-stability:
+    # A new test must be stable before it can block other people's PRs in the merge queue.
+    # Runs the test files added or changed in this PR 20 times; one failure stops the PR.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - name: Find new and changed test files
+        id: changed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          files=$(git diff --name-only --diff-filter=AM "$BASE"...HEAD -- 'tests/**/test_*.py' | tr '\n' ' ')
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+      - if: steps.changed.outputs.files != ''
+        run: pip install -e '.[dev]'
+      - name: Run them 20 times
+        if: steps.changed.outputs.files != ''
+        run: |
+          for i in $(seq 1 20); do
+            pytest -q -p no:cacheprovider -m "not quarantine" ${{ steps.changed.outputs.files }} \
+              || { echo "::error::New or changed test failed on run $i of 20 - it is flaky"; exit 1; }
+          done
+
   quarantined:
     # Runs known flaky tests for information only. Never blocks the merge.
     if: github.event_name == 'pull_request'
@@ -116,7 +144,7 @@ jobs:
   gate:
     name: PR gate
     if: always()
-    needs: [lint, size, select, tests]
+    needs: [lint, size, select, tests, new-tests-stability]
     runs-on: ubuntu-latest
     steps:
       - name: All blocking checks passed (skipped tests job = docs-only change)
