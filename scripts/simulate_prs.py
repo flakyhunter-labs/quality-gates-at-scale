@@ -1,0 +1,207 @@
+"""Opens a batch of pull requests that look like a busy day, to exercise the gates.
+
+Each PR gets a `sim:<scenario>` label, so scripts/gate_report.py can check that every bad PR was stopped
+by the gate that owns its kind of failure. Run from a clean checkout of main:
+
+    python scripts/simulate_prs.py --batch 1 --good 26 --docs 4
+"""
+
+import argparse
+import random
+import subprocess
+import textwrap
+from collections.abc import Callable
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO = "flakyhunter-labs/quality-gates-at-scale"
+
+
+def sh(*args: str) -> str:
+    return subprocess.run(args, cwd=ROOT, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def edit(path: str, old: str, new: str) -> None:
+    file = ROOT / path
+    text = file.read_text()
+    assert old in text, f"{old!r} not found in {path}"
+    file.write_text(text.replace(old, new, 1))
+
+
+def write(path: str, content: str) -> None:
+    file = ROOT / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content)
+
+
+# --- Scenarios: (title, body, change). Expected outcome is in SCENARIOS below. ---
+
+
+def good(n: int) -> tuple[str, str]:
+    amount = random.randint(1, 200_000)
+    expected = "approved" if amount <= 100_000 else "declined"
+    write(f"tests/unit/payments/cases/case-{n:03d}.json", f'{{"amount_cents": {amount}, "expected": "{expected}"}}\n')
+    return f"Risk-limit case: {amount} cents is {expected}", "Adds one data-driven test case."
+
+
+def docs(n: int) -> tuple[str, str]:
+    write(f"docs/notes/note-{n:03d}.md", f"# Note {n}\n\nOperational note for the on-call rotation.\n")
+    return f"Docs: on-call note {n}", "Docs only: the gate should select no tests."
+
+
+def contract_break(n: int) -> tuple[str, str]:
+    edit("services/payments/app.py", "    status: ChargeStatus\n", "    state: ChargeStatus\n")
+    edit(
+        "services/payments/app.py",
+        "        status=decide(request.amount_cents),",
+        "        state=decide(request.amount_cents),",
+    )
+    return "Payments: rename status to state in the charge response", "Renames a field the orders service reads."
+
+
+def untested(n: int) -> tuple[str, str]:
+    edit(
+        "services/payments/app.py",
+        'app = FastAPI(title="payments")',
+        textwrap.dedent(
+            """\
+            def refund_fee_cents(amount_cents: int) -> int:
+                if amount_cents < 1_000:
+                    return 0
+                if amount_cents < 50_000:
+                    return 150
+                return amount_cents // 100
+
+
+            app = FastAPI(title="payments")"""
+        ),
+    )
+    return "Payments: refund fee rule", "New business logic without tests."
+
+
+def oversized(n: int) -> tuple[str, str]:
+    rows = "\n".join(f'    "SKU-{i:04d}": {i * 7 % 997},' for i in range(450))
+    write("services/orders/stock.py", f'"""Generated stock levels."""\n\nSTOCK = {{\n{rows}\n}}\n')
+    return "Orders: bulk stock levels", "A large generated change in one PR."
+
+
+def lint(n: int) -> tuple[str, str]:
+    edit("services/orders/app.py", "import os\n", "import os\nimport json\n")
+    return "Orders: prepare JSON logging", "Leaves an unused import."
+
+
+def new_flaky(n: int) -> tuple[str, str]:
+    write(
+        "tests/unit/orders/test_order_id_cache.py",
+        textwrap.dedent(
+            """\
+            import random
+
+
+            def test_order_id_cache_is_warm() -> None:
+                # Depends on shared state that is not controlled by the test.
+                assert random.random() > 0.3
+            """
+        ),
+    )
+    return "Orders: test for the order id cache", "Adds a test that depends on uncontrolled state."
+
+
+def rename_total(n: int) -> tuple[str, str]:
+    edit("services/orders/app.py", "def total_cents(", "def order_total_cents(")
+    edit("services/orders/app.py", "total = total_cents(request.items)", "total = order_total_cents(request.items)")
+    for old, new in [
+        ("import Item, total_cents", "import Item, order_total_cents"),
+        ("total_cents(items)", "order_total_cents(items)"),
+    ]:
+        file = ROOT / "tests/unit/orders/test_total.py"
+        file.write_text(file.read_text().replace(old, new))
+    return "Orders: rename total_cents to order_total_cents", "Refactor. Green on its own."
+
+
+def uses_old_total(n: int) -> tuple[str, str]:
+    write(
+        "tests/unit/orders/test_total_bulk.py",
+        textwrap.dedent(
+            """\
+            from services.orders.app import Item, total_cents
+
+
+            def test_bulk_order_total() -> None:
+                assert total_cents([Item(sku="a", qty=100, price_cents=5)]) == 500
+            """
+        ),
+    )
+    return "Orders: bulk order total test", "Green on its own, but uses a function another PR renames."
+
+
+SCENARIOS: dict[str, tuple[Callable[[int], tuple[str, str]], str]] = {
+    "good": (good, "merged"),
+    "docs": (docs, "merged"),
+    "contract-break": (contract_break, "stopped: PR gate / tests (contract)"),
+    "untested": (untested, "stopped: PR gate / tests (diff coverage)"),
+    "oversized": (oversized, "stopped: PR gate / size"),
+    "lint": (lint, "stopped: PR gate / lint"),
+    "new-flaky": (new_flaky, "may pass the PR gate; caught by the nightly flaky detector"),
+    "conflict-a": (rename_total, "merged"),
+    "conflict-b": (uses_old_total, "stopped: merge queue (green alone, broken on top of conflict-a)"),
+}
+
+
+def open_pr(n: int, scenario: str, batch: int) -> str:
+    change, expected = SCENARIOS[scenario]
+    branch = f"sim/b{batch}-{n:03d}-{scenario}"
+    sh("git", "checkout", "-q", "-B", branch, "origin/main")
+    title, body = change(n)
+    sh("git", "add", "-A")
+    sh("git", "commit", "-q", "-m", title)
+    sh("git", "push", "-q", "-f", "origin", branch)
+    url = sh(
+        "gh",
+        "pr",
+        "create",
+        "-R",
+        REPO,
+        "--base",
+        "main",
+        "--head",
+        branch,
+        "--title",
+        title,
+        "--label",
+        f"sim:{scenario}",
+        "--body",
+        f"{body}\n\nSimulation batch {batch}. Expected: {expected}.",
+    )
+    sh("git", "checkout", "-q", "main")
+    return url
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--batch", type=int, required=True)
+    parser.add_argument("--good", type=int, default=26)
+    parser.add_argument("--docs", type=int, default=4)
+    parser.add_argument("--start", type=int, default=1)
+    args = parser.parse_args()
+
+    plan = ["good"] * args.good + ["docs"] * args.docs
+    plan += ["contract-break", "contract-break", "untested", "untested", "oversized", "lint", "lint", "new-flaky"]
+    random.seed(args.batch)
+    random.shuffle(plan)
+    plan += ["conflict-a", "conflict-b"]  # opened last, queued in this order
+
+    for label in {f"sim:{s}" for s in SCENARIOS}:
+        subprocess.run(
+            ["gh", "label", "create", label, "-R", REPO, "--color", "BFD4F2", "--force"],
+            cwd=ROOT,
+            check=True,
+            capture_output=True,
+        )
+    sh("git", "fetch", "-q", "origin", "main")
+    for i, scenario in enumerate(plan, start=args.start):
+        print(scenario.ljust(15), open_pr(i, scenario, args.batch), flush=True)
+
+
+if __name__ == "__main__":
+    main()
